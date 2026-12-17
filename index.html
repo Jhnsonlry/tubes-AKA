@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Susunan Jadwal Ujian: Faktorial Iteratif vs Rekursif</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<style>
+body{margin:0;background:#eef2f0;color:#17302a;font:16px/1.6 "Segoe UI",system-ui,sans-serif}
+header{background:#1f4d40;color:#fff;padding:28px 16px}
+main,header div{max-width:860px;margin:auto}
+main{padding:16px}
+h1{margin:0;font:700 1.8rem/1.25 Georgia,serif}
+h2{font:700 1.2rem Georgia,serif;border-bottom:2px solid #1f4d40;margin-top:32px}
+label{display:block;margin:10px 0;font-weight:600}
+input[type=text],select{display:block;width:100%;box-sizing:border-box;padding:9px;font:inherit}
+button{font:inherit;padding:10px 20px;background:#e8b931;border:0;border-radius:4px;cursor:pointer;font-weight:700}
+button:disabled{opacity:.5}
+.gulir{overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:#fff}
+td,th{border:1px solid #b9c9c3;padding:6px 10px;text-align:right}
+</style>
+</head>
+<body>
+<header><div><h1>Berapa cara menyusun jadwal ujian?</h1>
+Perbandingan running time faktorial iteratif dan rekursif.</div></header>
+<main>
+<h2>Studi kasus</h2>
+<p id="kasus">Memuat dataset…</p>
+<details><summary>Lihat semua susunan jadwal</summary><ol id="jadwal"></ol></details>
+<h2>Pengujian</h2>
+<label>Algoritma
+<select id="metode"><option value="keduanya">Iteratif dan rekursif</option><option value="iteratif">Iteratif</option><option value="rekursif">Rekursif</option></select></label>
+<label>Input size (n), pisahkan dengan koma, 1–10000
+<input type="text" id="ukuran" value="1,10,20,50,100,500,1000,2000,5000,10000"></label>
+<label>Mode hitung
+<select id="mode"><option value="mod">Modulo 1.000.000.007 (biaya perkalian konstan, menunjukkan O(n))</option><option value="eksak">Nilai eksak (bilangan besar, lebih lambat)</option></select></label>
+<button id="jalan" disabled>Menyiapkan Python…</button>
+<p id="status" role="status"></p>
+<h2>Tabel running time</h2>
+<div class="gulir"><table><thead><tr><th>n</th><th>Iteratif (ms)</th><th>Rekursif (ms)</th><th>Rekursif ÷ iteratif</th></tr></thead><tbody id="isi"></tbody></table></div>
+<h2>Grafik running time</h2>
+<canvas id="grafik"></canvas>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let py, grafik;
+
+async function siapkan() {
+  try {
+    py = await loadPyodide();
+    for (const f of ["algorithms.py", "StudentsPerformance.csv"]) {
+      const r = await fetch(f);
+      if (!r.ok) throw new Error(f + " tidak ditemukan");
+      py.FS.writeFile(f, await r.text());
+    }
+    py.runPython("import sys; sys.path.insert(0, '.'); from algorithms import *");
+    const [mapel, siswa, daftar] = JSON.parse(py.runPython(
+      "import json; m, s = mata_ujian(); json.dumps([m, s, jadwal(m)])"));
+    $("kasus").textContent = `Dataset berisi ${siswa} siswa dengan ${mapel.length} mata ujian (${mapel.join(", ")}). Jika semuanya diujikan dalam satu hari, ada ${mapel.length}! = ${daftar.length} kemungkinan urutan. Ukuran n yang lebih besar di bawah ini adalah simulasi untuk menguji algoritma.`;
+    daftar.forEach(d => $("jadwal").append(Object.assign(document.createElement("li"), {textContent: d})));
+    $("jalan").disabled = false;
+    $("jalan").textContent = "Jalankan pengujian";
+  } catch (e) {
+    $("status").textContent = "Gagal memuat: " + e.message + ". Buka lewat github.io atau server lokal, lalu muat ulang.";
+  }
+}
+
+$("jalan").onclick = async () => {
+  const teks = $("ukuran").value.split(",").map(s => s.trim()).filter(Boolean);
+  const daftar = [...new Set(teks.map(Number))].sort((a, b) => a - b);
+  if (!daftar.length || daftar.some(n => !Number.isInteger(n) || n < 1 || n > 10000)) {
+    $("status").textContent = "Isi dengan bilangan bulat 1–10000, contoh: 10,100,1000";
+    return;
+  }
+  const metode = $("metode").value, eksak = $("mode").value === "eksak" ? "True" : "False";
+  $("jalan").disabled = true;
+  $("isi").textContent = "";
+  grafik?.destroy();
+  const it = [], rk = [], label = [];
+  try {
+    for (const n of daftar) {
+      $("status").textContent = `Mengukur n = ${n}…`;
+      await new Promise(r => setTimeout(r, 20));
+      const [a, b] = JSON.parse(py.runPython(`json.dumps(bandingkan(${n}, "${metode}", ${eksak}))`));
+      label.push(n); it.push(a); rk.push(b);
+      const baris = $("isi").insertRow();
+      [n, a?.toFixed(5), b?.toFixed(5), a && b ? (b / a).toFixed(2) + "×" : null]
+        .forEach(v => baris.insertCell().textContent = v ?? "-");
+    }
+    $("status").textContent = "Selesai.";
+  } catch (e) {
+    $("status").textContent = "Pengujian berhenti (kemungkinan batas rekursi browser). Muat ulang dan kecilkan n.";
+  }
+  const set = [["Iteratif", it, "#1f4d40"], ["Rekursif", rk, "#c0392b"]]
+    .filter(s => s[1].some(v => v !== null))
+    .map(([l, data, c]) => ({label: l, data: label.map((x, i) => ({x, y: data[i]})), borderColor: c, backgroundColor: c}));
+  grafik = new Chart($("grafik"), {type: "line", data: {datasets: set}, options: {scales: {
+    x: {type: "linear", title: {display: true, text: "Input size (n)"}},
+    y: {beginAtZero: true, title: {display: true, text: "Waktu (ms)"}}}}});
+  $("jalan").disabled = false;
+};
+siapkan();
+</script>
+</body>
+</html>
